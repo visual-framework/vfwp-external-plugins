@@ -352,9 +352,69 @@ function hookpress_generic_action($id,$args) {
 	
 	$request = apply_filters( 'hookpress_request', array('user-agent' => $user_agent, 'body' => $obj_to_post, 'referer' => get_bloginfo('url')) );
   $response = wp_remote_post($desc['url'], $request);
-  if (is_wp_error($response) ) {
-     $error_message = $response->get_error_message();
-     //TODO: error handling
+  $post_id = isset($obj['ID']) ? (int) $obj['ID'] : 0;
+  if ($post_id && wp_parse_url($desc['url'], PHP_URL_PATH) === '/ebi_webhook_biter') {
+      hookpress_record_sync_result($post_id, $response);
   }
 	return $response;
+}
+
+function hookpress_sync_error_key($post_id) {
+    return 'hookpress_sync_error_' . get_current_user_id() . '_' . (int) $post_id;
+}
+
+function hookpress_record_sync_result($post_id, $response) {
+    $key = hookpress_sync_error_key($post_id);
+    if (is_wp_error($response)) {
+        $message = 'Content Hub synchronisation failed: ' . $response->get_error_message();
+    } else {
+        $status = (int) wp_remote_retrieve_response_code($response);
+        if ($status >= 200 && $status < 300) {
+            delete_transient($key);
+            return;
+        }
+        $body = wp_remote_retrieve_body($response);
+        $json = json_decode($body, true);
+        $detail = is_array($json) && isset($json['message']) && is_string($json['message'])
+            ? $json['message'] : $body;
+        $message = 'Content Hub synchronisation failed (HTTP ' . $status . '): ' . $detail;
+    }
+    set_transient($key, substr(sanitize_text_field(wp_strip_all_tags($message)), 0, 1000), DAY_IN_SECONDS);
+}
+
+function hookpress_sync_admin_notice() {
+    $screen = get_current_screen();
+    $post_id = isset($_GET['post']) ? absint($_GET['post']) : 0;
+    if (!$screen || $screen->base !== 'post' || !$post_id || !current_user_can('edit_post', $post_id)) {
+        return;
+    }
+    $error = get_transient(hookpress_sync_error_key($post_id));
+    if ($error) {
+        echo '<div class="notice notice-error"><p>' . esc_html($error) . '</p></div>';
+    }
+}
+
+function hookpress_register_sync_status() {
+    register_rest_route('hookpress/v1', '/sync-status/(?P<id>\d+)', array(
+        'methods' => 'GET',
+        'permission_callback' => function ($request) {
+            return current_user_can('edit_post', (int) $request['id']);
+        },
+        'callback' => function ($request) {
+            $error = get_transient(hookpress_sync_error_key((int) $request['id']));
+            $response = new WP_REST_Response(array('error' => $error ?: null));
+            $response->header('Cache-Control', 'no-store');
+            return $response;
+        },
+    ));
+}
+
+function hookpress_enqueue_sync_notices() {
+    wp_enqueue_script(
+        'hookpress-sync-notices',
+        plugins_url('sync-notices.js', __FILE__),
+        array('wp-data', 'wp-api-fetch', 'wp-notices', 'wp-dom-ready', 'wp-editor'),
+        (string) filemtime(__DIR__ . '/sync-notices.js'),
+        true
+    );
 }
