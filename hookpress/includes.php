@@ -352,34 +352,36 @@ function hookpress_generic_action($id,$args) {
 	
 	$request = apply_filters( 'hookpress_request', array('user-agent' => $user_agent, 'body' => $obj_to_post, 'referer' => get_bloginfo('url')) );
   $response = wp_remote_post($desc['url'], $request);
+  if (is_wp_error($response) ) {
+     $error_message = $response->get_error_message();
+     //TODO: error handling
+  }
   $post_id = isset($obj['ID']) ? (int) $obj['ID'] : 0;
   if ($post_id && wp_parse_url($desc['url'], PHP_URL_PATH) === '/ebi_webhook_biter') {
-      hookpress_record_sync_result($post_id, $response);
+      $key = hookpress_sync_error_key($post_id);
+      if (is_wp_error($response)) {
+          $message = 'Content Hub synchronisation failed: ' . $response->get_error_message();
+      } else {
+          $status = (int) wp_remote_retrieve_response_code($response);
+          if ($status >= 200 && $status < 300) {
+              delete_transient($key);
+          } else {
+              $body = wp_remote_retrieve_body($response);
+              $json = json_decode($body, true);
+              $detail = is_array($json) && isset($json['message']) && is_string($json['message'])
+                  ? $json['message'] : $body;
+              $message = 'Content Hub synchronisation failed (HTTP ' . $status . '): ' . $detail;
+          }
+      }
+      if (isset($message)) {
+          set_transient($key, substr(sanitize_text_field(wp_strip_all_tags($message)), 0, 1000), DAY_IN_SECONDS);
+      }
   }
 	return $response;
 }
 
 function hookpress_sync_error_key($post_id) {
     return 'hookpress_sync_error_' . get_current_user_id() . '_' . (int) $post_id;
-}
-
-function hookpress_record_sync_result($post_id, $response) {
-    $key = hookpress_sync_error_key($post_id);
-    if (is_wp_error($response)) {
-        $message = 'Content Hub synchronisation failed: ' . $response->get_error_message();
-    } else {
-        $status = (int) wp_remote_retrieve_response_code($response);
-        if ($status >= 200 && $status < 300) {
-            delete_transient($key);
-            return;
-        }
-        $body = wp_remote_retrieve_body($response);
-        $json = json_decode($body, true);
-        $detail = is_array($json) && isset($json['message']) && is_string($json['message'])
-            ? $json['message'] : $body;
-        $message = 'Content Hub synchronisation failed (HTTP ' . $status . '): ' . $detail;
-    }
-    set_transient($key, substr(sanitize_text_field(wp_strip_all_tags($message)), 0, 1000), DAY_IN_SECONDS);
 }
 
 function hookpress_sync_admin_notice() {

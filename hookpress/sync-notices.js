@@ -5,8 +5,7 @@
         var currentPostId = null;
         var noticeId = 'hookpress-content-hub-sync';
 
-        function refresh() {
-            var postId = wp.data.select('core/editor').getCurrentPostId();
+        function refresh(postId) {
             if (!postId) {
                 return;
             }
@@ -26,17 +25,18 @@
             });
         }
 
-        refresh();
+        refresh(wp.data.select('core/editor').getCurrentPostId());
         wp.data.subscribe(function () {
             var editor = wp.data.select('core/editor');
             var editPost = wp.data.select('core/edit-post');
-            var savingMetaBoxes = editPost && typeof editPost.isSavingMetaBoxes === 'function'
-                && editPost.isSavingMetaBoxes();
-            var currentlySaving = editor.isSavingPost() || savingMetaBoxes;
+            var postId = editor.getCurrentPostId();
+            var currentlySaving = editor.isSavingPost() || (
+                editPost && typeof editPost.isSavingMetaBoxes === 'function' && editPost.isSavingMetaBoxes()
+            );
             var finishedSaving = saving && !currentlySaving;
             saving = currentlySaving;
-            if (editor.getCurrentPostId() !== currentPostId || finishedSaving) {
-                refresh();
+            if (postId !== currentPostId || finishedSaving) {
+                refresh(postId);
             }
         });
     });
