@@ -23,9 +23,9 @@ function hookpress_init() {
 	add_action('admin_menu', 'hookpress_config_page');
 }
 add_action('init', 'hookpress_init');
-add_action('admin_notices', 'hookpress_sync_admin_notice');
+add_action('admin_notices', 'hookpress_sync_editor_notice');
 add_action('rest_api_init', 'hookpress_register_sync_status');
-add_action('enqueue_block_editor_assets', 'hookpress_enqueue_sync_notices');
+add_action('enqueue_block_editor_assets', 'hookpress_sync_editor_notice');
 hookpress_register_hooks();
 
 // register ajax service
